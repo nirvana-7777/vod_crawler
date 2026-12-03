@@ -175,6 +175,7 @@ class DatabaseManager:
             title: str,
             provider: str,
             provider_id: str,
+            title_authoritative: bool = False,
             **kwargs
     ) -> Tuple[str, bool]:
         """
@@ -183,6 +184,11 @@ class DatabaseManager:
         episodes to, and returning a bare id sidesteps any risk of a
         DetachedInstanceError if a caller touches a lazily-loaded attribute
         after this session has closed.
+
+        title_authoritative is True when `title` is the series title from the
+        per-item detail response. Otherwise `title` comes from the feed and may
+        be the episode title. Only an authoritative title, or one with the same
+        normalized_title as the stored series, replaces the stored title.
         """
         self._validate_provider(provider)
 
@@ -212,7 +218,18 @@ class DatabaseManager:
                 ).first()
 
             if show:
-                show.title = title
+                # A title that does not come from the detail response may be the
+                # episode title, because the feed often has no series title.
+                # Storing it would replace the series title with the title of the
+                # episode crawled last. The detail response is fetched only once
+                # per episode, so later crawls never have it.
+                if title_authoritative or normalized_title == show.normalized_title:
+                    show.title = title
+                elif title != show.title:
+                    logger.debug(
+                        f"Keeping series title {show.title!r} for {show.id}; "
+                        f"ignoring title {title!r}"
+                    )
                 show.last_seen = utcnow()
                 show.is_available = True
 
